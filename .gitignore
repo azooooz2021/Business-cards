@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Database
+*.db
+
+# Uploads
+static/uploads/*
+!static/uploads/.gitkeep
+
+# Environment variables
+.env
+
+# Virtual Environment
+venv/
+env/

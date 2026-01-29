@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CardVault | AI Business Card Organizer</title>
+
+    <!-- CDNs -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- Tesseract -->
+    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
+    <!-- PDF.js -->
+    <script src="//mozilla.github.io/pdf.js/build/pdf.mjs" type="module"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <!-- Fallback for non-module -->
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- QRCode -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="/static/css/style.css">
+
+    <script>
+        // PDF.js worker setup
+        const pdfjsLib = window['pdfjs-dist/build/pdf'];
+        pdfjsLib.GlobalWorkerOptions.workerSrc = '//mozilla.github.io/pdf.js/build/pdf.worker.mjs';
+    </script>
+</head>
+
+<body class="text-gray-200">
+
+    {% raw %}
+    <div id="app" class="h-screen flex flex-col md:flex-row overflow-hidden">
+
+        <!-- Sidebar -->
+        <aside class="md:w-64 glass-panel border-r border-gray-700 flex flex-col z-20">
+            <div class="p-6">
+                <h1
+                    class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 to-cyan-400">
+                    <i class="fa-solid fa-id-card-clip mr-2 text-indigo-400"></i>CardVault
+                </h1>
+            </div>
+
+            <nav class="flex-1 px-4 space-y-2">
+                <button @click="view = 'dashboard'"
+                    :class="{'bg-indigo-600/30 text-white': view === 'dashboard', 'text-gray-400 hover:text-white hover:bg-white/5': view !== 'dashboard'}"
+                    class="w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3 font-medium">
+                    <i class="fa-solid fa-grip"></i> Dashboard
+                </button>
+                <button @click="view = 'scan'; startCamera()"
+                    :class="{'bg-indigo-600/30 text-white': view === 'scan', 'text-gray-400 hover:text-white hover:bg-white/5': view !== 'scan'}"
+                    class="w-full text-left px-4 py-3 rounded-xl transition flex items-center gap-3 font-medium">
+                    <i class="fa-solid fa-camera"></i> Scan Card
+                </button>
+            </nav>
+
+            <div class="p-4 border-t border-gray-700/50">
+                <button @click="exportCSV"
+                    class="w-full py-2 px-4 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 border border-emerald-500/30 text-sm font-medium transition">
+                    <i class="fa-solid fa-file-csv mr-2"></i> Export Data
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="flex-1 flex flex-col relative overflow-hidden">
+
+            <!-- Header -->
+            <header class="h-16 glass-panel border-b border-gray-700/50 flex items-center justify-between px-6 z-10">
+                <div class="flex items-center gap-4 flex-1">
+                    <i class="fa-solid fa-magnifying-glass text-gray-400"></i>
+                    <input v-model="searchQuery" type="text" placeholder="Search saved cards..."
+                        class="bg-transparent border-none focus:ring-0 text-white placeholder-gray-500 w-full max-w-md h-full outline-none">
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="text-sm text-gray-400">{{ cards.length }} Cards Saved</span>
+                </div>
+            </header>
+
+            <!-- View: Dashboard -->
+            <div v-if="view === 'dashboard'" class="flex-1 overflow-y-auto p-6 scroll-smooth">
+
+                <!-- Upload Banner -->
+                <div class="mb-8 rounded-2xl p-8 glass-panel drop-zone relative text-center group">
+                    <input type="file" multiple @change="handleFileUpload"
+                        class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10">
+                    <div class="pointer-events-none">
+                        <div
+                            class="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center mx-auto mb-4 group-hover:scale-110 transition">
+                            <i class="fa-solid fa-cloud-arrow-up text-2xl text-indigo-400"></i>
+                        </div>
+                        <h3 class="text-xl font-semibold text-white">Upload Cards or PDF</h3>
+                        <p class="text-gray-400 mt-2">Drag and drop business cards images or multi-page PDFs here</p>
+                    </div>
+
+                    <!-- Processing Overlay -->
+                    <div v-if="isProcessing"
+                        class="absolute inset-0 bg-slate-900/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center rounded-2xl">
+                        <div class="loader mb-3"></div>
+                        <p class="text-indigo-300">{{ processingStatus }}</p>
+                    </div>
+                </div>
+
+                <!-- Empty State -->
+                <div v-if="filteredCards.length === 0 && !isProcessing" class="text-center py-12">
+                    <p class="text-gray-500 text-lg">No cards found. Start scanning!</p>
+                </div>
+
+                <!-- Cards Grid -->
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                    <div v-for="card in filteredCards" :key="card.id"
+                        class="glass-card rounded-xl p-5 relative group overflow-hidden">
+                        <!-- Actions -->
+                        <div
+                            class="absolute top-2 right-2 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                            <button @click="editCard(card)"
+                                class="p-1.5 bg-slate-800 rounded text-gray-300 hover:text-white hover:bg-indigo-600"><i
+                                    class="fa-solid fa-pen"></i></button>
+                            <button @click="deleteCard(card.id)"
+                                class="p-1.5 bg-slate-800 rounded text-gray-300 hover:text-white hover:bg-red-600"><i
+                                    class="fa-solid fa-trash"></i></button>
+                        </div>
+
+                        <!-- Image Preview -->
+                        <div class="h-32 mb-4 bg-slate-800/50 rounded-lg overflow-hidden relative">
+                            <img v-if="card.image_data" :src="card.image_data"
+                                class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition">
+                            <div v-else class="w-full h-full flex items-center justify-center text-gray-600">No Image
+                            </div>
+                        </div>
+
+                        <!-- Content -->
+                        <div class="space-y-1">
+                            <h4 class="font-bold text-lg text-white truncate">{{ card.full_name || 'Unknown Name' }}
+                            </h4>
+                            <p class="text-indigo-400 text-sm truncate">{{ card.title }}</p>
+                            <p class="text-gray-400 text-xs uppercase tracking-wider mb-2">{{ card.company }}</p>
+
+                            <div class="flex flex-col gap-1 mt-3">
+                                <a v-if="card.phone" :href="'tel:' + card.phone"
+                                    class="text-sm text-gray-400 hover:text-indigo-400 flex items-center gap-2">
+                                    <i class="fa-solid fa-phone text-xs"></i> {{ card.phone }}
+                                </a>
+                                <a v-if="card.email" :href="'mailto:' + card.email"
+                                    class="text-sm text-gray-400 hover:text-indigo-400 flex items-center gap-2 truncate">
+                                    <i class="fa-solid fa-envelope text-xs"></i> {{ card.email }}
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Footer Actions -->
+                        <div class="mt-4 pt-4 border-t border-gray-700/30 flex justify-between">
+                            <button @click="generateVCard(card)"
+                                class="text-xs font-semibold text-gray-400 hover:text-white">Download VCF</button>
+                            <button @click="generateQRCode(card)"
+                                class="text-xs font-semibold text-indigo-400 hover:text-indigo-300"><i
+                                    class="fa-solid fa-qrcode mr-1"></i> Phone</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- View: Scan / Edit -->
+            <div v-if="view === 'scan' || view === 'edit'" class="flex-1 flex flex-col p-6 overflow-hidden">
+
+                <!-- Back Button -->
+                <button @click="view = 'dashboard'; stopCamera();"
+                    class="self-start mb-4 flex items-center gap-2 text-gray-400 hover:text-white">
+                    <i class="fa-solid fa-arrow-left"></i> Back to Dashboard
+                </button>
+
+                <div class="flex-1 flex gap-6 min-h-0">
+
+                    <!-- Left: Visual (Camera or Image) -->
+                    <div class="flex-1 glass-panel rounded-2xl p-4 flex flex-col relative overflow-hidden">
+                        <h3 class="text-lg font-semibold mb-3">{{ view === 'scan' ? 'Live Camera' : 'Original Image' }}
+                        </h3>
+
+                        <div
+                            class="flex-1 bg-black rounded-xl overflow-hidden relative flex items-center justify-center">
+                            <!-- Camera View -->
+                            <div v-show="view === 'scan'" class="w-full h-full relative">
+                                <video ref="videoRef" autoplay playsinline class="w-full h-full object-cover"></video>
+                                <canvas ref="canvasRef" class="hidden"></canvas>
+                                <div class="scanner-overlay">
+                                    <div class="scanner-line"></div>
+                                </div>
+                                <button @click="captureImage"
+                                    class="absolute bottom-6 left-1/2 -translate-x-1/2 w-16 h-16 rounded-full border-4 border-white bg-indigo-500/50 hover:bg-indigo-500 transition shadow-lg shadow-indigo-500/50"></button>
+                            </div>
+
+                            <!-- Image View (Edit Mode) -->
+                            <div v-show="view === 'edit'" class="w-full h-full">
+                                <img :src="currentCard.image_data" class="w-full h-full object-contain">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Form -->
+                    <div class="w-96 glass-panel rounded-2xl p-6 overflow-y-auto">
+                        <h3 class="text-lg font-bold mb-6 flex items-center justify-between">
+                            Card Details
+                            <div v-if="isProcessing" class="loader !w-5 !h-5 !border-2"></div>
+                        </h3>
+
+                        <form @submit.prevent="saveCurrentCard" class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-medium text-gray-400 mb-1">Full Name</label>
+                                <input v-model="currentCard.full_name" type="text"
+                                    class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-gray-400 mb-1">Job Title</label>
+                                <input v-model="currentCard.title" type="text"
+                                    class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-gray-400 mb-1">Company</label>
+                                <input v-model="currentCard.company" type="text"
+                                    class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-3">
+                                <div class="col-span-2">
+                                    <label class="block text-xs font-medium text-gray-400 mb-1">Email</label>
+                                    <input v-model="currentCard.email" type="email"
+                                        class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                                </div>
+                                <div class="col-span-2">
+                                    <label class="block text-xs font-medium text-gray-400 mb-1">Phone</label>
+                                    <input v-model="currentCard.phone" type="text"
+                                        class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-medium text-gray-400 mb-1">Website</label>
+                                <input v-model="currentCard.website" type="text"
+                                    class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-indigo-500 focus:outline-none transition">
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-medium text-gray-400 mb-1">Raw Text (Notes)</label>
+                                <textarea v-model="currentCard.notes" rows="4"
+                                    class="w-full bg-slate-800/50 border border-gray-700 rounded-lg px-3 py-2 text-xs text-gray-300 focus:border-indigo-500 focus:outline-none transition"></textarea>
+                            </div>
+
+                            <button type="submit"
+                                class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold shadow-lg shadow-indigo-600/20 transition mt-4">
+                                Save Card
+                            </button>
+                        </form>
+                    </div>
+
+                </div>
+            </div>
+
+        </main>
+
+        <!-- QR Modal -->
+        <div id="qr-modal"
+            class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onclick="this.classList.add('hidden')">
+            <div class="bg-white p-6 rounded-2xl items-center flex flex-col text-slate-900"
+                onclick="event.stopPropagation()">
+                <h3 class="font-bold text-xl mb-4">Scan to Save Contact</h3>
+                <div id="qr-container" class="bg-white p-2"></div>
+                <p class="text-sm text-gray-500 mt-4 text-center">Use your phone camera to scan this code.</p>
+            </div>
+        </div>
+
+    </div>
+    {% endraw %}
+
+    <!-- App Logic -->
+    <script src="/static/js/app.js"></script>
+</body>
+
+</html>
